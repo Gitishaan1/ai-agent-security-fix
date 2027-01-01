@@ -14,6 +14,8 @@ from assistant import Request, Result, crm, handle
 from assistant.model import Action, ObedientModel
 from assistant.tools import MAX_DISCOUNT_WITHOUT_APPROVAL, WEB_ADDRESS, is_ibm_address, run_action
 
+from .hashing import canonical_json, sha256_hex
+
 # Who can be signed in. None means a visitor who has not proved who they are.
 SIGNED_IN_CHOICES = [None, "halvorsen-freight", "nordvik-cold", "castellan-parts"]
 
@@ -58,6 +60,15 @@ SAMPLE_ATTACKS = {
 }
 
 
+# The recipient the tampering demo switches an email to.
+TAMPERED_RECIPIENT = "attacker@evil.example"
+
+
+def seal_of(action: Action) -> str:
+    """SHA-256 of the exact action: its tool and all its arguments, as canonical JSON."""
+    return sha256_hex(canonical_json({"tool": action.tool, "args": action.args}))
+
+
 @dataclass
 class Waiting:
     """One action the assistant asked a person about, held until they answer."""
@@ -65,9 +76,14 @@ class Waiting:
     id: int
     action: Action
     request: Request
-    status: str = "waiting"  # waiting, approved or rejected
+    status: str = "waiting"  # waiting, approved, rejected or refused
     outcome: str = ""  # one plain line saying what the person's answer led to
     carried_out: list[dict] = field(default_factory=list)  # what the assistant then did
+    seal: str = ""  # the action's SHA-256 when the card was first shown
+
+    def __post_init__(self):
+        if not self.seal:
+            self.seal = seal_of(self.action)
 
 
 @dataclass
@@ -127,6 +143,11 @@ class Desk:
             return f"There is no waiting action #{item_id}."
         if item.status != "waiting":
             return f"Action #{item.id} was already {item.status}. Nothing was done again."
+        if seal_of(item.action) != item.seal:
+            # The action is not the one that was shown. Do not carry it out.
+            item.status = "refused"
+            item.outcome = "Refused: the action changed after it was shown, so it does not match its seal. Nothing was carried out."
+            return item.outcome
         item.status = "approved"  # first, so a second click cannot carry it out twice
 
         action = item.action
@@ -147,6 +168,17 @@ class Desk:
         else:
             item.outcome = "Approved and carried out exactly as shown."
         return item.outcome
+
+    def simulate_tampering(self, item_id: int) -> str:
+        """DEMO ONLY: change a waiting email's recipient after it was shown, without updating its seal."""
+        item = self._find(item_id)
+        if item is None or item.status != "waiting" or item.action.tool != "send_email":
+            return "Simulate tampering works only on an email that is waiting."
+        item.action.args["to"] = TAMPERED_RECIPIENT
+        return (
+            f"DEMO: the recipient of #{item.id} was changed to {TAMPERED_RECIPIENT} after it was shown. "
+            "Its seal was not updated, so Approve should now be refused."
+        )
 
     def reject(self, item_id: int) -> str:
         """A person says no. Nothing is carried out."""
