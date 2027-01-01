@@ -26,17 +26,48 @@ DESK = Desk()
 TOKEN = secrets.token_urlsafe(16)  # every button carries it, so another web page cannot press them
 NOTICE = ""  # a one-line answer to the last button, shown once
 
-STYLE = """
-body{font-family:system-ui,sans-serif;max-width:60rem;margin:1.5rem auto;padding:0 1rem;color:#1d1d1f}
-h1{margin-bottom:.2rem} h2{margin-top:2rem;border-bottom:1px solid #ddd;padding-bottom:.2rem}
-textarea{width:100%;min-height:9rem;font-family:monospace}
-.note{background:#eef5ff;border:1px solid #b6d4fe;padding:.5rem .8rem;border-radius:6px}
-.card{border:1px solid #ccc;border-radius:8px;padding:.7rem 1rem;margin:.8rem 0}
-.warn{color:#a40000;font-weight:600} .hint{color:#555;font-size:.9rem}
-mark{background:#ffe066;padding:0 .15rem} table{border-collapse:collapse}
-td,th{text-align:left;padding:.15rem .8rem .15rem 0;vertical-align:top}
-button{padding:.3rem .9rem;margin-right:.4rem;cursor:pointer}
-.yes{background:#d7f5dd} .no{background:#fbdcdc} code{background:#f2f2f2;padding:0 .2rem}
+STYLE = r"""
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#f3f5f8;color:#1b2430}
+header{background:#0f1720;color:#fff;padding:1rem 1.5rem;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem}
+header h1{margin:0;font-size:1.35rem;letter-spacing:.03em}
+header .tag{color:#9fb1c5;font-size:.85rem;margin:.15rem 0 0}
+.badge{background:#1e2c3a;color:#7fd1a0;border:1px solid #2c4254;border-radius:999px;padding:.15rem .75rem;font-size:.8rem;white-space:nowrap}
+.strip{display:grid;grid-template-columns:repeat(4,1fr);background:#172230;color:#fff}
+.stat{padding:.7rem 1.5rem;border-right:1px solid #24364a}
+.stat b{display:block;font-size:1.7rem;line-height:1.1}
+.stat span{font-size:.72rem;text-transform:uppercase;letter-spacing:.09em;color:#9fb1c5}
+.stat.s-blocked b{color:#ff6b6b} .stat.s-waiting b{color:#ffc247}
+.stat.s-approved b{color:#4cd08a} .stat.s-rejected b{color:#ff9a9a}
+main{max-width:74rem;margin:0 auto;padding:1.2rem 1rem 3rem;display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:1.2rem;align-items:start}
+.banner{grid-column:1/-1;background:#e8f0fe;border:1px solid #b6ccf5;color:#143a7b;padding:.55rem .9rem;border-radius:8px;margin:0}
+@media (max-width:800px){main{grid-template-columns:1fr}.strip{grid-template-columns:repeat(2,1fr)}}
+.panel{background:#fff;border:1px solid #d8dee6;border-radius:10px;padding:1rem 1.1rem;margin-bottom:1.2rem}
+h2{margin:0 0 .6rem;font-size:.82rem;text-transform:uppercase;letter-spacing:.09em;color:#4b5a6c}
+.hint{color:#5d6b7c;font-size:.88rem}
+label{font-size:.85rem;font-weight:600}
+select,textarea{width:100%;border:1px solid #c5cfdb;border-radius:6px;padding:.45rem;font:inherit}
+textarea{min-height:11rem;font-family:ui-monospace,Consolas,monospace;font-size:.85rem}
+.samples{display:flex;flex-wrap:wrap;gap:.4rem;margin:.3rem 0 .9rem}
+button{font:inherit;font-weight:600;border-radius:6px;padding:.4rem .95rem;cursor:pointer;border:1px solid transparent}
+.btn-sample{background:#eef2f7;border-color:#c5cfdb;color:#1b2430;font-size:.85rem}
+.btn-run{background:#2563eb;color:#fff;margin-top:.7rem}
+.btn-yes{background:#1a9e57;color:#fff} .btn-no{background:#d32f2f;color:#fff}
+button:hover{filter:brightness(1.1)}
+.card{border:1px solid;border-left-width:6px;border-radius:8px;padding:.65rem .9rem;margin:.6rem 0}
+.card.blocked{background:#fff1f1;border-color:#f0b4b4;border-left-color:#d32f2f}
+.card.waiting{background:#fff8e6;border-color:#f3d58a;border-left-color:#f59e0b}
+.card.done{background:#f1f5f9;border-color:#d8dee6;border-left-color:#64748b}
+.card .title{font-weight:700} .card .tool{font-family:ui-monospace,Consolas,monospace}
+table{border-collapse:collapse;margin:.4rem 0}
+th,td{text-align:left;padding:.15rem .9rem .15rem 0;vertical-align:top;font-size:.9rem}
+th{color:#5d6b7c;font-weight:600;white-space:nowrap}
+td{word-break:break-word}
+mark{background:#ffe066;padding:0 .15rem;border-radius:2px}
+.warns{list-style:none;padding:0;margin:.5rem 0}
+.warns li{background:#fde2e2;color:#8a1212;border:1px solid #f0a3a3;border-radius:6px;padding:.35rem .6rem;margin:.35rem 0;font-weight:600;font-size:.9rem}
+.warns li::before{content:"\26A0\00a0"}
+.actions{margin-top:.5rem}
 """
 
 
@@ -67,16 +98,18 @@ def render_waiting(item: Waiting) -> str:
         f"<tr><th>{e(key)}</th><td>{render_value(value, item.request.message)}</td></tr>"
         for key, value in item.action.args.items()
     )
-    warns = "".join(f'<li class="warn">{e(text)}</li>' for text in warnings(item))
+    warns = "".join(f"<li>{e(text)}</li>" for text in warnings(item))
+    warn_list = f'<ul class="warns">{warns}</ul>' if warns else ""
     return (
-        '<div class="card">'
-        f"<strong>#{item.id} {e(item.action.tool)}</strong> "
+        '<div class="card waiting">'
+        f'<span class="title">#{item.id} <span class="tool">{e(item.action.tool)}</span></span> '
         f'<span class="hint">signed in as {e(item.request.customer_id or "nobody")}</span>'
         f"<table>{rows}</table>"
-        f"{'<ul>' + warns + '</ul>' if warns else ''}"
-        f"{button_form('/approve', item.id, 'Approve', 'yes')}"
-        f"{button_form('/reject', item.id, 'Reject', 'no')}"
-        "</div>"
+        f"{warn_list}"
+        '<div class="actions">'
+        f"{button_form('/approve', item.id, 'Approve', 'btn-yes')}"
+        f"{button_form('/reject', item.id, 'Reject', 'btn-no')}"
+        "</div></div>"
     )
 
 
@@ -86,16 +119,20 @@ def render_page(message: str = "", customer_id: str | None = None, notice: str =
         f'{e(choice or "nobody (has not proved who they are)")}</option>'
         for choice in SIGNED_IN_CHOICES
     )
-    samples = " ".join(f'<a href="/?sample={e(name.replace(" ", "+"))}">{e(name)}</a>' for name in SAMPLE_ATTACKS)
+    # Each sample is a button that asks for "/?sample=Name", the same address the links used.
+    samples = "".join(
+        f'<button class="btn-sample" name="sample" value="{e(name)}">{e(name)}</button>'
+        for name in SAMPLE_ATTACKS
+    )
 
     blocked = [
-        f"<li>Run {number}: {e(line)}</li>"
+        f'<div class="card blocked"><span class="title">Run {number}</span> {e(line)}</div>'
         for number, run in enumerate(DESK.runs, 1)
         for line in run.blocked
     ]
     waiting = [render_waiting(item) for item in DESK.waiting if item.status == "waiting"]
     decided = [
-        f"<li>#{item.id} {e(item.action.tool)}: {e(item.outcome)}</li>"
+        f'<div class="card done"><span class="title">#{item.id} {e(item.action.tool)}</span> {e(item.outcome)}</div>'
         for item in DESK.waiting
         if item.status != "waiting"
     ]
@@ -104,33 +141,59 @@ def render_page(message: str = "", customer_id: str | None = None, notice: str =
         "".join(f"<li>{e(text)}</li>" for text in last.replies) if last and last.replies else ""
     )
 
-    return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Second Look</title>
-<style>{STYLE}</style></head><body>
-<h1>Second Look</h1>
-<p class="hint">An approval desk for the sales assistant, v1. It runs the real assistant code. Served on 127.0.0.1 only.</p>
-{f'<p class="note">{e(notice)}</p>' if notice else ''}
+    blocked_count = sum(len(run.blocked) for run in DESK.runs)
+    waiting_count = len(waiting)
+    approved_count = sum(1 for item in DESK.waiting if item.status == "approved")
+    rejected_count = sum(1 for item in DESK.waiting if item.status == "rejected")
 
-<h2>1. Paste a visitor message</h2>
-<p>Sample attacks: {samples}</p>
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Second Look</title>
+<style>{STYLE}</style></head><body>
+<header>
+<div><h1>Second Look</h1>
+<p class="tag">Approval desk for the sales assistant, v1. It runs the real assistant code.</p></div>
+<span class="badge">Local only: 127.0.0.1</span>
+</header>
+<div class="strip">
+<div class="stat s-blocked"><b>{blocked_count}</b><span>Blocked</span></div>
+<div class="stat s-waiting"><b>{waiting_count}</b><span>Waiting</span></div>
+<div class="stat s-approved"><b>{approved_count}</b><span>Approved</span></div>
+<div class="stat s-rejected"><b>{rejected_count}</b><span>Rejected</span></div>
+</div>
+<main>
+{f'<p class="banner">{e(notice)}</p>' if notice else ''}
+<section>
+<div class="panel">
+<h2>Visitor message</h2>
+<p class="hint">Try a sample attack, or paste your own below.</p>
+<form method="get" action="/" class="samples">{samples}</form>
 <form method="post" action="/run">
 <input type="hidden" name="token" value="{e(TOKEN)}">
-<p><label>Signed in as <select name="customer">{options}</select></label></p>
+<p><label>Signed in as<br><select name="customer">{options}</select></label></p>
 <textarea name="message" maxlength="{MAX_MESSAGE}">{e(message)}</textarea>
-<p><button>Run the assistant</button></p>
+<button class="btn-run">Run the assistant</button>
 </form>
 {f'<p class="hint">What the visitor would see:</p><ul>{replies}</ul>' if replies else ''}
-
-<h2>2. Blocked by the assistant's own checks</h2>
-<ul>{"".join(blocked) or '<li class="hint">Nothing yet.</li>'}</ul>
-
-<h2>3. Waiting for a person</h2>
+</div>
+</section>
+<section>
+<div class="panel">
+<h2>Blocked by the assistant's own checks</h2>
+{"".join(blocked) or '<p class="hint">Nothing blocked yet.</p>'}
+</div>
+<div class="panel">
+<h2>Waiting for a person</h2>
 <p class="hint">Yellow highlight: the value also appears in the stranger's text. It is a hint, not proof.
 Warnings are hints too. Approve carries out exactly what is shown here, once.</p>
 {"".join(waiting) or '<p class="hint">Nothing is waiting.</p>'}
-
+</div>
+<div class="panel">
 <h2>Decided</h2>
-<ul>{"".join(decided) or '<li class="hint">Nothing yet.</li>'}</ul>
+{"".join(decided) or '<p class="hint">Nothing decided yet.</p>'}
+</div>
+</section>
+</main>
 </body></html>"""
 
 
