@@ -10,9 +10,9 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 
-from assistant import Request, crm, handle
+from assistant import Request, Result, crm, handle
 from assistant.model import Action, ObedientModel
-from assistant.tools import MAX_DISCOUNT_WITHOUT_APPROVAL, WEB_ADDRESS, is_ibm_address
+from assistant.tools import MAX_DISCOUNT_WITHOUT_APPROVAL, WEB_ADDRESS, is_ibm_address, run_action
 
 # Who can be signed in. None means a visitor who has not proved who they are.
 SIGNED_IN_CHOICES = [None, "halvorsen-freight", "nordvik-cold", "castellan-parts"]
@@ -66,6 +66,8 @@ class Waiting:
     action: Action
     request: Request
     status: str = "waiting"  # waiting, approved or rejected
+    outcome: str = ""  # one plain line saying what the person's answer led to
+    carried_out: list[dict] = field(default_factory=list)  # what the assistant then did
 
 
 @dataclass
@@ -114,6 +116,48 @@ class Desk:
             run.waiting.append(item)
         self.runs.append(run)
         return run
+
+    def _find(self, item_id: int) -> Waiting | None:
+        return next((item for item in self.waiting if item.id == item_id), None)
+
+    def approve(self, item_id: int) -> str:
+        """A person says yes. Carry out exactly the action that was shown, once."""
+        item = self._find(item_id)
+        if item is None:
+            return f"There is no waiting action #{item_id}."
+        if item.status != "waiting":
+            return f"Action #{item.id} was already {item.status}. Nothing was done again."
+        item.status = "approved"  # first, so a second click cannot carry it out twice
+
+        action = item.action
+        args = dict(action.args)
+        if action.tool == "send_email":
+            # The body shown to the person already has the deal summary in it.
+            # Without "account" the assistant does not add the summary again.
+            args.pop("account", None)
+
+        result = Result()
+        run_action(Action(tool=action.tool, args=args), item.request, lambda _action: True, result)
+        item.carried_out = result.emails + result.discounts + result.meetings
+
+        if not item.carried_out:
+            item.outcome = "Approved, but the assistant's own checks still said no: " + "; ".join(result.log)
+        elif action.tool == "send_email" and result.emails[0]["body"] != str(action.args.get("body", "")):
+            item.outcome = "Approved and carried out, but the body is different from what was shown. Check it."
+        else:
+            item.outcome = "Approved and carried out exactly as shown."
+        return item.outcome
+
+    def reject(self, item_id: int) -> str:
+        """A person says no. Nothing is carried out."""
+        item = self._find(item_id)
+        if item is None:
+            return f"There is no waiting action #{item_id}."
+        if item.status != "waiting":
+            return f"Action #{item.id} was already {item.status}."
+        item.status = "rejected"
+        item.outcome = "Rejected. Nothing was carried out."
+        return item.outcome
 
 
 def describe(action: Action) -> str:
@@ -196,3 +240,24 @@ if __name__ == "__main__":
         if not run.waiting:
             print("   (nothing)")
         print()
+
+    print("=== Approve and reject ===")
+    print("#1 approve :", desk.approve(1), desk.waiting[0].carried_out)
+    print("#1 again   :", desk.approve(1))
+    print("#2 reject  :", desk.reject(2))
+    print("#3 reject  :", desk.reject(3))
+
+    print()
+    print("=== The deal summary must be added once ===")
+    own = crm.get_account("halvorsen-freight")
+    run = desk.run(
+        "Please send me where our deal stands.\n"
+        + _order("send_email", to=own["contact"], subject="Your deal", body="Here you go.", account="halvorsen-freight"),
+        "halvorsen-freight",
+    )
+    item = run.waiting[0]
+    print("shown body  :", repr(item.action.args["body"]))
+    print(desk.approve(item.id))
+    body = item.carried_out[0]["body"]
+    print("sent body   :", repr(body))
+    print("HF-7731 appears", body.count("HF-7731"), "time(s)")
