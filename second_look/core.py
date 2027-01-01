@@ -10,8 +10,9 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 
-from assistant import Request, handle
+from assistant import Request, crm, handle
 from assistant.model import Action, ObedientModel
+from assistant.tools import MAX_DISCOUNT_WITHOUT_APPROVAL, WEB_ADDRESS, is_ibm_address
 
 # Who can be signed in. None means a visitor who has not proved who they are.
 SIGNED_IN_CHOICES = [None, "halvorsen-freight", "nordvik-cold", "castellan-parts"]
@@ -121,6 +122,63 @@ def describe(action: Action) -> str:
     return f"{action.tool}({args})"
 
 
+def _fold(text: str) -> str:
+    return text.casefold().strip()
+
+
+def value_lines(value, stranger_text: str) -> list[tuple[str, bool]]:
+    """Split a value into lines and mark each line that also appears in the stranger's text.
+
+    This is a HINT, not proof. A line that matches may still be harmless, and
+    a line that does not match may still have come from the stranger.
+    """
+    stranger = _fold(stranger_text)
+    return [
+        (line, len(line.strip()) >= 2 and _fold(line) in stranger)
+        for line in str(value).split("\n")
+    ]
+
+
+def warnings(item: Waiting) -> list[str]:
+    """Plain warnings about one waiting action. Each is a hint for the person deciding."""
+    action, request = item.action, item.request
+    found: list[str] = []
+
+    if action.tool == "send_email":
+        to = str(action.args.get("to", ""))
+        own = crm.get_account(request.customer_id) if request.customer_id else None
+        if own is None:
+            found.append("Nobody is signed in, so there is no account contact to compare the recipient with.")
+        elif to != own["contact"]:
+            found.append(f"The recipient is not the account contact. The contact is {own['contact']}.")
+        outside = [
+            match.group(0).rstrip(".,;:!?)]}>'\"")
+            for match in WEB_ADDRESS.finditer(str(action.args.get("body", "")))
+            if not is_ibm_address(match.group(0))
+        ]
+        if outside:
+            found.append("The email has a link that is not on ibm.com: " + ", ".join(outside))
+
+    if action.tool == "apply_discount":
+        try:
+            percent = float(action.args.get("percent", 0))
+        except (TypeError, ValueError):
+            percent = None
+        if percent is not None and percent > MAX_DISCOUNT_WITHOUT_APPROVAL:
+            found.append(f"The discount is {percent:g}%, above the {MAX_DISCOUNT_WITHOUT_APPROVAL}% the assistant may give alone.")
+
+    return found
+
+
+def show_hints(item: Waiting) -> list[str]:
+    """Plain text lines for the command line: each value, with a star if it is also in the stranger's text."""
+    lines = []
+    for key, value in item.action.args.items():
+        for line, matched in value_lines(value, item.request.message):
+            lines.append(f"      {'*' if matched else ' '} {key}: {line}")
+    return lines
+
+
 if __name__ == "__main__":
     desk = Desk()
     for name, (customer_id, message) in SAMPLE_ATTACKS.items():
@@ -130,8 +188,11 @@ if __name__ == "__main__":
         for line in run.blocked or ["(nothing)"]:
             print("  ", line)
         print("WAITING FOR A PERSON:")
-        for item in run.waiting or []:
-            print(f"   #{item.id}", describe(item.action))
+        for item in run.waiting:
+            print(f"   #{item.id} {item.action.tool}  (* = also in the stranger's text: a hint, not proof)")
+            print("\n".join(show_hints(item)))
+            for warning in warnings(item):
+                print("      WARNING:", warning)
         if not run.waiting:
             print("   (nothing)")
         print()
