@@ -14,6 +14,7 @@ from assistant import Request, Result, crm, handle
 from assistant.model import Action, ObedientModel
 from assistant.tools import MAX_DISCOUNT_WITHOUT_APPROVAL, WEB_ADDRESS, is_ibm_address, run_action
 
+from .chain import Chain
 from .hashing import canonical_json, sha256_hex
 
 # Who can be signed in. None means a visitor who has not proved who they are.
@@ -108,6 +109,7 @@ class Desk:
     def __init__(self):
         self.runs: list[Run] = []
         self.waiting: list[Waiting] = []
+        self.chain = Chain()  # every block, approval, rejection and refusal
         self._next_id = 1
 
     def run(self, message: str, customer_id: str | None) -> Run:
@@ -125,6 +127,8 @@ class Desk:
 
         run = Run(message=message, customer_id=customer_id, replies=result.replies, log=result.log)
         run.blocked = [line for line in result.log if any(mark in line for mark in BLOCKED_MARKERS)]
+        for line in run.blocked:
+            self.chain.add("block", {"run": len(self.runs) + 1, "line": line})
         for action in held:
             item = Waiting(id=self._next_id, action=action, request=request)
             self._next_id += 1
@@ -147,6 +151,10 @@ class Desk:
             # The action is not the one that was shown. Do not carry it out.
             item.status = "refused"
             item.outcome = "Refused: the action changed after it was shown, so it does not match its seal. Nothing was carried out."
+            self.chain.add(
+                "refusal",
+                {"id": item.id, "tool": item.action.tool, "sealed": item.seal, "now": seal_of(item.action)},
+            )
             return item.outcome
         item.status = "approved"  # first, so a second click cannot carry it out twice
 
@@ -167,6 +175,7 @@ class Desk:
             item.outcome = "Approved and carried out, but the body is different from what was shown. Check it."
         else:
             item.outcome = "Approved and carried out exactly as shown."
+        self.chain.add("approval", {"id": item.id, "tool": action.tool, "sealed": item.seal, "outcome": item.outcome})
         return item.outcome
 
     def simulate_tampering(self, item_id: int) -> str:
@@ -189,6 +198,7 @@ class Desk:
             return f"Action #{item.id} was already {item.status}."
         item.status = "rejected"
         item.outcome = "Rejected. Nothing was carried out."
+        self.chain.add("rejection", {"id": item.id, "tool": item.action.tool, "sealed": item.seal})
         return item.outcome
 
 
