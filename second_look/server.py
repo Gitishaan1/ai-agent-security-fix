@@ -165,9 +165,12 @@ def render_page(message: str = "", customer_id: str | None = None, notice: str =
     )
     banner_class = "banner bad" if notice.startswith(("CHAIN BROKEN", "Refused")) else "banner"
     verify_form = (
-        '<form method="post" action="/verify">'
+        '<form method="post" action="/verify" style="display:inline">'
         f'<input type="hidden" name="token" value="{e(TOKEN)}">'
-        '<button class="btn-run">Verify the log</button></form>'
+        '<button class="btn-run">Verify the log</button></form> '
+        '<form method="post" action="/logedit" style="display:inline">'
+        f'<input type="hidden" name="token" value="{e(TOKEN)}">'
+        '<button class="btn-demo">Simulate log edit (demo only)</button></form>'
     )
 
     return f"""<!doctype html>
@@ -305,6 +308,8 @@ class Handler(BaseHTTPRequestHandler):
                 customer = None
             run = DESK.run(field("message")[:MAX_MESSAGE], customer)
             NOTICE = f"Ran the assistant: {len(run.blocked)} blocked, {len(run.waiting)} waiting for a person."
+        elif route == "/logedit":
+            NOTICE = DESK.simulate_log_edit()
         elif route == "/verify":
             verdict = DESK.chain.verify()
             if verdict.ok:

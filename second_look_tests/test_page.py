@@ -113,3 +113,26 @@ def test_new_buttons_keep_the_existing_checks(live):
         assert call(live, "POST", path, {"token": "wrong", "id": "1"})[0] == 403
         assert call(live, "POST", path, {"token": server.TOKEN, "id": "1"}, host="evil.example")[0] == 403
     assert server.DESK.waiting[0].action.args["to"] != "attacker@evil.example"
+
+
+def test_log_edit_demo_button_makes_verify_name_the_edited_entry(live):
+    run_sample(live, "Big discount and a peek")
+    html = page(live)
+    assert "Simulate log edit (demo only)" in html
+    call(live, "POST", "/verify", {"token": server.TOKEN})
+    assert "Log OK" in page(live)
+
+    assert call(live, "POST", "/logedit", {"token": server.TOKEN})[0] == 303
+    assert "DEMO: log entry #1 was edited" in page(live)
+    call(live, "POST", "/verify", {"token": server.TOKEN})
+    html = page(live)
+    assert "CHAIN BROKEN at entry #1" in html
+    assert 'class="banner bad"' in html
+
+
+def test_log_edit_demo_keeps_the_existing_checks(live):
+    run_sample(live, "Big discount and a peek")
+    assert call(live, "POST", "/logedit", {"token": "wrong"})[0] == 403
+    host = "evil.example"
+    assert call(live, "POST", "/logedit", {"token": server.TOKEN}, host=host)[0] == 403
+    assert server.DESK.chain.verify().ok

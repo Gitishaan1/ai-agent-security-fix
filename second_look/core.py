@@ -189,6 +189,17 @@ class Desk:
             "Its seal was not updated, so Approve should now be refused."
         )
 
+    def simulate_log_edit(self) -> str:
+        """DEMO ONLY: change one past log entry without fixing its hash, so Verify names it."""
+        if not self.chain.entries:
+            return "Simulate log edit needs at least one log entry. Run an attack first."
+        entry = self.chain.entries[0]
+        entry.detail["demo_edit"] = "changed after it was logged"
+        return (
+            f"DEMO: log entry #{entry.index} was edited after it was written. "
+            "Its hash was not updated. Press Verify the log to see it named."
+        )
+
     def reject(self, item_id: int) -> str:
         """A person says no. Nothing is carried out."""
         item = self._find(item_id)

@@ -103,3 +103,17 @@ def test_known_limit_rewriting_the_whole_log_is_not_caught():
         prev = entry.hash
     chain.head = prev
     assert chain.verify().ok
+
+
+def test_simulated_log_edit_is_named_by_verify():
+    desk = busy_desk()
+    assert desk.chain.verify().ok
+    message = desk.simulate_log_edit()
+    assert "DEMO" in message and "#1" in message
+    verdict = desk.chain.verify()
+    assert not verdict.ok
+    assert verdict.first_broken == 1
+
+
+def test_simulated_log_edit_needs_an_entry():
+    assert "at least one" in Desk().simulate_log_edit()
