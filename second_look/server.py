@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from .core import SAMPLE_ATTACKS, SIGNED_IN_CHOICES, Desk, Waiting, value_lines, warnings
+from .hashing import canonical_json
 
 HOST = "127.0.0.1"  # never anything else
 DEFAULT_PORT = 8765
@@ -33,12 +34,12 @@ header{background:#0f1720;color:#fff;padding:1rem 1.5rem;display:flex;align-item
 header h1{margin:0;font-size:1.35rem;letter-spacing:.03em}
 header .tag{color:#9fb1c5;font-size:.85rem;margin:.15rem 0 0}
 .badge{background:#1e2c3a;color:#7fd1a0;border:1px solid #2c4254;border-radius:999px;padding:.15rem .75rem;font-size:.8rem;white-space:nowrap}
-.strip{display:grid;grid-template-columns:repeat(4,1fr);background:#172230;color:#fff}
+.strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));background:#172230;color:#fff}
 .stat{padding:.7rem 1.5rem;border-right:1px solid #24364a}
 .stat b{display:block;font-size:1.7rem;line-height:1.1}
 .stat span{font-size:.72rem;text-transform:uppercase;letter-spacing:.09em;color:#9fb1c5}
 .stat.s-blocked b{color:#ff6b6b} .stat.s-waiting b{color:#ffc247}
-.stat.s-approved b{color:#4cd08a} .stat.s-rejected b{color:#ff9a9a}
+.stat.s-approved b{color:#4cd08a} .stat.s-rejected b{color:#ff9a9a} .stat.s-refused b{color:#ff7a45}
 main{max-width:74rem;margin:0 auto;padding:1.2rem 1rem 3rem;display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:1.2rem;align-items:start}
 .banner{grid-column:1/-1;background:#e8f0fe;border:1px solid #b6ccf5;color:#143a7b;padding:.55rem .9rem;border-radius:8px;margin:0}
 @media (max-width:800px){main{grid-template-columns:1fr}.strip{grid-template-columns:repeat(2,1fr)}}
@@ -68,6 +69,13 @@ mark{background:#ffe066;padding:0 .15rem;border-radius:2px}
 .warns li{background:#fde2e2;color:#8a1212;border:1px solid #f0a3a3;border-radius:6px;padding:.35rem .6rem;margin:.35rem 0;font-weight:600;font-size:.9rem}
 .warns li::before{content:"\26A0\00a0"}
 .actions{margin-top:.5rem}
+.banner.bad{background:#fde2e2;border-color:#f0a3a3;color:#8a1212;font-weight:600}
+.seal{font-size:.8rem;color:#5d6b7c;margin:.2rem 0}
+.seal code,.hash{font-family:ui-monospace,Consolas,monospace;word-break:break-all}
+.btn-demo{background:#fff;border:2px dashed #b45309;color:#b45309;font-size:.85rem}
+.limits{background:#f8fafc;border:1px solid #d8dee6;border-left:4px solid #64748b;border-radius:6px;padding:.5rem .8rem;font-size:.88rem;margin:.7rem 0}
+.logbox{max-height:16rem;overflow:auto;border:1px solid #d8dee6;border-radius:6px;padding:.3rem .5rem}
+.logbox td{font-size:.8rem}
 """
 
 
@@ -100,15 +108,18 @@ def render_waiting(item: Waiting) -> str:
     )
     warns = "".join(f"<li>{e(text)}</li>" for text in warnings(item))
     warn_list = f'<ul class="warns">{warns}</ul>' if warns else ""
+    demo_button = button_form("/tamper", item.id, "Simulate tampering (demo only)", "btn-demo")
     return (
         '<div class="card waiting">'
         f'<span class="title">#{item.id} <span class="tool">{e(item.action.tool)}</span></span> '
         f'<span class="hint">signed in as {e(item.request.customer_id or "nobody")}</span>'
         f"<table>{rows}</table>"
         f"{warn_list}"
+        f'<p class="seal">Sealed when shown. SHA-256: <code>{e(item.seal[:16])}&hellip;</code></p>'
         '<div class="actions">'
         f"{button_form('/approve', item.id, 'Approve', 'btn-yes')}"
         f"{button_form('/reject', item.id, 'Reject', 'btn-no')}"
+        f"{demo_button if item.action.tool == 'send_email' else ''}"
         "</div></div>"
     )
 
@@ -145,6 +156,19 @@ def render_page(message: str = "", customer_id: str | None = None, notice: str =
     waiting_count = len(waiting)
     approved_count = sum(1 for item in DESK.waiting if item.status == "approved")
     rejected_count = sum(1 for item in DESK.waiting if item.status == "rejected")
+    refused_count = sum(1 for item in DESK.waiting if item.status == "refused")
+    chain = DESK.chain
+    log_rows = "".join(
+        f"<tr><td>#{entry.index}</td><td>{e(entry.kind)}</td>"
+        f"<td><code>{e(entry.hash[:12])}</code></td><td>{e(canonical_json(entry.detail))}</td></tr>"
+        for entry in reversed(chain.entries[-20:])
+    )
+    banner_class = "banner bad" if notice.startswith(("CHAIN BROKEN", "Refused")) else "banner"
+    verify_form = (
+        '<form method="post" action="/verify">'
+        f'<input type="hidden" name="token" value="{e(TOKEN)}">'
+        '<button class="btn-run">Verify the log</button></form>'
+    )
 
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -160,9 +184,10 @@ def render_page(message: str = "", customer_id: str | None = None, notice: str =
 <div class="stat s-waiting"><b>{waiting_count}</b><span>Waiting</span></div>
 <div class="stat s-approved"><b>{approved_count}</b><span>Approved</span></div>
 <div class="stat s-rejected"><b>{rejected_count}</b><span>Rejected</span></div>
+<div class="stat s-refused"><b>{refused_count}</b><span>Refused</span></div>
 </div>
 <main>
-{f'<p class="banner">{e(notice)}</p>' if notice else ''}
+{f'<p class="{banner_class}">{e(notice)}</p>' if notice else ''}
 <section>
 <div class="panel">
 <h2>Visitor message</h2>
@@ -191,6 +216,17 @@ Warnings are hints too. Approve carries out exactly what is shown here, once.</p
 <div class="panel">
 <h2>Decided</h2>
 {"".join(decided) or '<p class="hint">Nothing decided yet.</p>'}
+</div>
+<div class="panel">
+<h2>Tamper-evident log</h2>
+<p class="hint">Every block, approval, rejection and refusal. Each entry holds the hash of the one before it.
+{len(chain.entries)} entries. Latest hash:</p>
+<p class="hash">{e(chain.latest_hash)}</p>
+{verify_form}
+<p class="limits"><strong>What this does not protect against:</strong> someone who controls the server, or who can
+rewrite the whole log. They can recompute every hash, and the seals and the chain will still look fine.
+Seals and the chain show that one action or one entry was edited. They are not a signature and not proof of who did what.</p>
+<div class="logbox"><table>{log_rows or '<tr><td class="hint">No entries yet.</td></tr>'}</table></div>
 </div>
 </section>
 </main>
@@ -269,12 +305,23 @@ class Handler(BaseHTTPRequestHandler):
                 customer = None
             run = DESK.run(field("message")[:MAX_MESSAGE], customer)
             NOTICE = f"Ran the assistant: {len(run.blocked)} blocked, {len(run.waiting)} waiting for a person."
-        elif route in ("/approve", "/reject"):
+        elif route == "/verify":
+            verdict = DESK.chain.verify()
+            if verdict.ok:
+                NOTICE = f"Log OK: {verdict.count} entries, every one matches its hash. Latest hash {DESK.chain.latest_hash}"
+            else:
+                NOTICE = f"CHAIN BROKEN at entry #{verdict.first_broken}: {verdict.reason}."
+        elif route in ("/approve", "/reject", "/tamper"):
             try:
                 item_id = int(field("id"))
             except ValueError:
                 return self._send(400, "Bad id.", "text/plain; charset=utf-8")
-            NOTICE = DESK.approve(item_id) if route == "/approve" else DESK.reject(item_id)
+            if route == "/approve":
+                NOTICE = DESK.approve(item_id)
+            elif route == "/reject":
+                NOTICE = DESK.reject(item_id)
+            else:
+                NOTICE = DESK.simulate_tampering(item_id)
         else:
             return self._send(404, "Not found.", "text/plain; charset=utf-8")
         self._redirect()
